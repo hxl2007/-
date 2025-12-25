@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Blue Christmas Tree</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500&family=Comfortaa:wght@400;600;700&family=Ma+Shan+Zheng&display=swap" rel="stylesheet">
+    
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            background: #0a0e27;
+            color: #a8d5ff;
+            overflow: hidden;
+        }
+        
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            position: fixed;
+            top: 0;
+            left: 0;
+        }
+        
+        canvas {
+            display: block;
+        }
+        
+        /* Loader */
+        #loader {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #0a0e27;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+            transition: opacity 0.5s ease-out;
+        }
+        
+        #loader.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+        
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 2px solid rgba(100, 200, 255, 0.2);
+            border-top: 2px solid #64c8ff;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-bottom: 20px;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        #loader-text {
+            font-size: 14px;
+            color: #64c8ff;
+            letter-spacing: 3px;
+            font-weight: 300;
+        }
+        
+        /* UI */
+        #ui {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 100;
+            transition: opacity 0.3s ease;
+        }
+        
+        #ui.ui-hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+        
+        h1 {
+            position: absolute;
+            top: 50px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-family: 'Inter', sans-serif;
+            font-size: 32px;
+            font-weight: 300;
+            color: #64c8ff;
+            letter-spacing: 4px;
+            text-shadow: 0 0 20px rgba(100, 200, 255, 0.5);
+            pointer-events: none;
+        }
+        
+        .greeting-text {
+            position: absolute;
+            top: 120px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-family: 'Comfortaa', 'Ma Shan Zheng', cursive;
+            font-size: 28px;
+            font-weight: 600;
+            color: #a8d5ff;
+            text-shadow: 0 0 15px rgba(168, 213, 255, 0.8), 0 0 30px rgba(100, 200, 255, 0.4);
+            pointer-events: none;
+            animation: float 3s ease-in-out infinite;
+            white-space: nowrap;
+        }
+        
+        @keyframes float {
+            0%, 100% { transform: translateX(-50%) translateY(0px); }
+            50% { transform: translateX(-50%) translateY(-8px); }
+        }
+        
+        .hint-text {
+            position: absolute;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(168, 213, 255, 0.5);
+            font-size: 12px;
+            font-weight: 300;
+            letter-spacing: 2px;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="loader">
+        <div class="spinner"></div>
+        <div id="loader-text">LOADING</div>
+    </div>
+    
+    <div id="ui">
+        <h1>MERRY CHRISTMAS</h1>
+        <div class="greeting-text">祝余源宝宝 圣诞节快乐呀</div>
+        <div class="hint-text">Press 'H' to Hide Controls</div>
+    </div>
+    
+    <div id="canvas-container"></div>
+    
+    <script type="module">
+        import * as THREE from 'three';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+        
+        // 全局状态
+        const STATE = {
+            mode: 'TREE', // TREE, SCATTER
+            particles: []
+        };
+        
+        // 场景初始化
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0a0e27);
+        
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 15, 40);
+        camera.lookAt(0, 12, 0);
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.toneMapping = THREE.ReinhardToneMapping;
+        renderer.toneMappingExposure = 1.5;
+        document.getElementById('canvas-container').appendChild(renderer.domElement);
+        
+        // 灯光 - 蓝色调
+        const ambientLight = new THREE.AmbientLight(0x4a90e2, 0.4);
+        scene.add(ambientLight);
+        
+        const pointLight1 = new THREE.PointLight(0x64c8ff, 1.5);
+        pointLight1.position.set(0, 10, 0);
+        scene.add(pointLight1);
+        
+        const pointLight2 = new THREE.PointLight(0x4a90e2, 1);
+        pointLight2.position.set(-15, 5, 15);
+        scene.add(pointLight2);
+        
+        const pointLight3 = new THREE.PointLight(0x87ceeb, 1);
+        pointLight3.position.set(15, 5, -15);
+        scene.add(pointLight3);
+        
+        // 主容器
+        const mainGroup = new THREE.Group();
+        scene.add(mainGroup);
+        
+        // 后期处理
+        const composer = new EffectComposer(renderer);
+        const renderPass = new RenderPass(scene, camera);
+        composer.addPass(renderPass);
+        
+        const bloomPass = new UnrealBloomPass(
+            new THREE.Vector2(window.innerWidth, window.innerHeight),
+            0.8,
+            0.6,
+            0.5
+        );
+        composer.addPass(bloomPass);
+        
+        // 创建粒子系统
+        function createParticles() {
+            const particles = [];
+            
+            // 主体粒子 - 简约设计
+            const colors = [
+                0x64c8ff, // 天蓝色
+                0x87ceeb, // 天空蓝
+                0x4a90e2, // 深蓝色
+                0xa8d5ff, // 浅蓝色
+                0x7ec8e3  // 冰蓝色
+            ];
+            
+            for (let i = 0; i < 2000; i++) {
+                const size = 0.1 + Math.random() * 0.2;
+                const geometry = new THREE.SphereGeometry(size, 12, 12);
+                
+                // 根据位置决定颜色（底部深蓝，顶部浅蓝）
+                let color;
+                const heightRatio = Math.random();
+                if (heightRatio < 0.3) {
+                    // 底部 - 深蓝色
+                    color = Math.random() > 0.5 ? 0x4a90e2 : 0x3a7bc8;
+                } else if (heightRatio < 0.7) {
+                    // 中部 - 中蓝色
+                    color = colors[Math.floor(Math.random() * colors.length)];
+                } else {
+                    // 顶部 - 浅蓝色
+                    color = Math.random() > 0.5 ? 0xa8d5ff : 0x87ceeb;
+                }
+                
+                const material = new THREE.MeshStandardMaterial({
+                    color: color,
+                    emissive: color,
+                    emissiveIntensity: 0.85 + Math.random() * 0.25,
+                    metalness: 0.45,
+                    roughness: 0.25
+                });
+                
+                const mesh = new THREE.Mesh(geometry, material);
+                
+                // 初始随机位置
+                const angle = Math.random() * Math.PI * 2;
+                const radius = Math.random() * 20;
+                mesh.position.set(
+                    Math.cos(angle) * radius,
+                    (Math.random() - 0.5) * 30,
+                    Math.sin(angle) * radius
+                );
+                
+                mesh.userData.targetPosition = mesh.position.clone();
+                mesh.userData.rotationSpeed = new THREE.Vector3(
+                    (Math.random() - 0.5) * 0.018,
+                    (Math.random() - 0.5) * 0.018,
+                    (Math.random() - 0.5) * 0.018
+                );
+                mesh.userData.baseEmissive = material.emissiveIntensity;
+                mesh.userData.pulseSpeed = 0.4 + Math.random() * 1.6;
+                mesh.userData.heightRatio = heightRatio;
+                
+                mainGroup.add(mesh);
+                particles.push(mesh);
+            }
+            
+            // 添加一些较大的装饰粒子 - 更亮的装饰
+            for (let i = 0; i < 100; i++) {
+                const size = 0.3 + Math.random() * 0.3;
+                const geometry = new THREE.IcosahedronGeometry(size, 0);
+                
+                // 装饰粒子使用更亮的颜色
+                const brightColors = [0x64c8ff, 0xa8d5ff, 0x87ceeb];
+                const color = brightColors[Math.floor(Math.random() * brightColors.length)];
+                
+                const material = new THREE.MeshStandardMaterial({
+                    color: color,
+                    emissive: color,
+                    emissiveIntensity: 1.2,
+                    metalness: 0.7,
+                    roughness: 0.15
+                });
+                
+                const mesh = new THREE.Mesh(geometry, material);
+                
+                const angle = Math.random() * Math.PI * 2;
+                const radius = Math.random() * 20;
+                mesh.position.set(
+                    Math.cos(angle) * radius,
+                    (Math.random() - 0.5) * 30,
+                    Math.sin(angle) * radius
+                );
+                
+                mesh.userData.targetPosition = mesh.position.clone();
+                mesh.userData.rotationSpeed = new THREE.Vector3(
+                    (Math.random() - 0.5) * 0.025,
+                    (Math.random() - 0.5) * 0.025,
+                    (Math.random() - 0.5) * 0.025
+                );
+                mesh.userData.baseEmissive = material.emissiveIntensity;
+                mesh.userData.pulseSpeed = 0.2 + Math.random() * 1.3;
+                mesh.userData.heightRatio = Math.random();
+                
+                mainGroup.add(mesh);
+                particles.push(mesh);
+            }
+            
+            // 树顶星星 - 更亮更漂亮
+            const starGroup = new THREE.Group();
+            const starGeometry = new THREE.ConeGeometry(0.35, 1.8, 6);
+            const starMaterial = new THREE.MeshStandardMaterial({
+                color: 0x64c8ff,
+                emissive: 0x64c8ff,
+                emissiveIntensity: 1.5,
+                metalness: 0.3,
+                roughness: 0.2
+            });
+            
+            for (let i = 0; i < 6; i++) {
+                const star = new THREE.Mesh(starGeometry, starMaterial.clone());
+                star.rotation.z = (i * Math.PI) / 3;
+                star.position.y = 0.9;
+                starGroup.add(star);
+            }
+            
+            // 添加中心亮点
+            const centerLight = new THREE.Mesh(
+                new THREE.SphereGeometry(0.4, 16, 16),
+                new THREE.MeshStandardMaterial({
+                    color: 0xa8d5ff,
+                    emissive: 0xa8d5ff,
+                    emissiveIntensity: 2.0,
+                    metalness: 0.1,
+                    roughness: 0.1
+                })
+            );
+            centerLight.position.y = 0.2;
+            starGroup.add(centerLight);
+            
+            starGroup.position.set(0, 14, 0);
+            starGroup.userData.targetPosition = starGroup.position.clone();
+            starGroup.userData.type = 'STAR';
+            
+            mainGroup.add(starGroup);
+            particles.push(starGroup);
+            
+            // 创建树干 - 更清晰可见
+            const trunkGroup = new THREE.Group();
+            trunkGroup.userData.type = 'TRUNK';
+            
+            // 主树干 - 更大更亮
+            const trunkGeometry = new THREE.CylinderGeometry(1.0, 1.5, 7, 20);
+            const trunkMaterial = new THREE.MeshStandardMaterial({
+                color: 0x3d5a7e,
+                metalness: 0.4,
+                roughness: 0.6,
+                emissive: 0x2d4a6e,
+                emissiveIntensity: 0.5
+            });
+            const trunk = new THREE.Mesh(trunkGeometry, trunkMaterial);
+            trunk.position.y = -3.5;
+            trunkGroup.add(trunk);
+            
+            // 树干装饰环 - 更亮更大
+            for (let i = 0; i < 4; i++) {
+                const ringGeometry = new THREE.TorusGeometry(1.2 + i * 0.15, 0.2, 12, 24);
+                const ringMaterial = new THREE.MeshStandardMaterial({
+                    color: 0x64c8ff,
+                    emissive: 0x64c8ff,
+                    emissiveIntensity: 1.0,
+                    metalness: 0.6,
+                    roughness: 0.2
+                });
+                const ring = new THREE.Mesh(ringGeometry, ringMaterial);
+                ring.position.y = -3.5 + i * 1.6;
+                ring.rotation.x = Math.PI / 2;
+                trunkGroup.add(ring);
+            }
+            
+            // 添加底部装饰圆盘
+            const baseGeometry = new THREE.CylinderGeometry(1.6, 1.6, 0.3, 24);
+            const baseMaterial = new THREE.MeshStandardMaterial({
+                color: 0x4a90e2,
+                emissive: 0x4a90e2,
+                emissiveIntensity: 0.8,
+                metalness: 0.5,
+                roughness: 0.3
+            });
+            const base = new THREE.Mesh(baseGeometry, baseMaterial);
+            base.position.y = -6.8;
+            trunkGroup.add(base);
+            
+            trunkGroup.position.set(0, 0, 0);
+            trunkGroup.userData.targetPosition = trunkGroup.position.clone();
+            
+            mainGroup.add(trunkGroup);
+            
+            STATE.particles = particles;
+        }
+        
+        // 计算目标位置
+        function calculateTargetPositions() {
+            if (STATE.mode === 'TREE') {
+                // 优化的螺旋圆锥体 - 更自然的树形
+                const maxRadius = 13;
+                const treeParticles = STATE.particles.filter(p => 
+                    p.userData.type !== 'STAR' && p.userData.type !== 'TRUNK'
+                );
+                
+                // 按高度比例排序，让底部粒子先排列
+                treeParticles.sort((a, b) => (a.userData.heightRatio || 0) - (b.userData.heightRatio || 0));
+                
+                treeParticles.forEach((particle, i) => {
+                    const t = i / treeParticles.length;
+                    // 更自然的半径分布（底部稍宽，顶部尖）
+                    const radiusFactor = Math.pow(1 - t, 0.85);
+                    const radius = maxRadius * radiusFactor;
+                    // 增加螺旋密度
+                    const angle = t * 45 * Math.PI;
+                    // 树从2开始（树干上方），到26结束 - 向上移动
+                    const height = 2 + t * 24;
+                    
+                    // 添加轻微的随机偏移，让树更自然
+                    const randomOffset = (Math.random() - 0.5) * 0.3;
+                    
+                    particle.userData.targetPosition.set(
+                        Math.cos(angle) * radius + randomOffset,
+                        height,
+                        Math.sin(angle) * radius + randomOffset
+                    );
+                });
+                
+                // 树顶星星保持在顶部 - 向上移动
+                const star = STATE.particles.find(p => p.userData.type === 'STAR');
+                if (star) {
+                    star.userData.targetPosition.set(0, 26, 0);
+                }
+                
+                // 树干位置 - 向上移动
+                const trunk = mainGroup.children.find(c => c.userData && c.userData.type === 'TRUNK');
+                if (trunk) {
+                    trunk.userData.targetPosition.set(0, 0, 0);
+                }
+            } else if (STATE.mode === 'SCATTER') {
+                // 球体分布
+                STATE.particles.forEach((particle) => {
+                    if (particle.userData.type === 'TRUNK') {
+                        // 树干保持在底部 - 向上移动
+                        particle.userData.targetPosition.set(0, 0, 0);
+                    } else if (particle.userData.type === 'STAR') {
+                        // 星星也散开
+                        const angle1 = Math.random() * Math.PI * 2;
+                        const angle2 = Math.random() * Math.PI;
+                        const radius = 10 + Math.random() * 15;
+                        particle.userData.targetPosition.set(
+                            Math.sin(angle2) * Math.cos(angle1) * radius,
+                            Math.cos(angle2) * radius,
+                            Math.sin(angle2) * Math.sin(angle1) * radius
+                        );
+                    } else {
+                        const angle1 = Math.random() * Math.PI * 2;
+                        const angle2 = Math.random() * Math.PI;
+                        const radius = 10 + Math.random() * 15;
+                        
+                        particle.userData.targetPosition.set(
+                            Math.sin(angle2) * Math.cos(angle1) * radius,
+                            Math.cos(angle2) * radius,
+                            Math.sin(angle2) * Math.sin(angle1) * radius
+                        );
+                    }
+                });
+            }
+        }
+        
+        // 动画循环
+        let time = 0;
+        function animate() {
+            requestAnimationFrame(animate);
+            time += 0.016; // 约60fps
+            
+            // 更新粒子位置
+            STATE.particles.forEach((particle) => {
+                // 平滑过渡到目标位置
+                if (particle.userData.targetPosition) {
+                    particle.position.lerp(particle.userData.targetPosition, 0.04);
+                }
+                
+                // 旋转动画
+                if (particle.userData.rotationSpeed) {
+                    particle.rotation.x += particle.userData.rotationSpeed.x;
+                    particle.rotation.y += particle.userData.rotationSpeed.y;
+                    particle.rotation.z += particle.userData.rotationSpeed.z;
+                }
+                
+                // 闪烁动画
+                if (particle.material && particle.userData.baseEmissive !== undefined) {
+                    const pulse = Math.sin(time * particle.userData.pulseSpeed) * 0.3 + 0.7;
+                    particle.material.emissiveIntensity = particle.userData.baseEmissive * pulse;
+                }
+                
+                // 树顶星星旋转和闪烁
+                if (particle.userData.type === 'STAR') {
+                    particle.rotation.y += 0.008;
+                    particle.children.forEach((child, index) => {
+                        if (child.material) {
+                            if (index === particle.children.length - 1) {
+                                // 中心亮点闪烁
+                                const pulse = Math.sin(time * 2.0) * 0.5 + 0.5;
+                                child.material.emissiveIntensity = 2.0 * (0.5 + pulse * 0.5);
+                            } else {
+                                // 星星角闪烁
+                                const pulse = Math.sin(time * 1.5 + index) * 0.3 + 0.7;
+                                child.material.emissiveIntensity = 1.5 * pulse;
+                            }
+                        }
+                    });
+                }
+            });
+            
+            // 更新树干位置
+            const trunk = mainGroup.children.find(c => c.userData && c.userData.type === 'TRUNK');
+            if (trunk && trunk.userData.targetPosition) {
+                trunk.position.lerp(trunk.userData.targetPosition, 0.04);
+                // 树干装饰环旋转
+                trunk.children.forEach((child, index) => {
+                    if (index > 0) { // 跳过主树干
+                        child.rotation.y += 0.005;
+                    }
+                });
+            }
+            
+            // 缓慢旋转整个场景
+            mainGroup.rotation.y += 0.002;
+            
+            composer.render();
+        }
+        
+        // 键盘事件
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'h' || e.key === 'H') {
+                document.getElementById('ui').classList.toggle('ui-hidden');
+            }
+            if (e.key === 's' || e.key === 'S') {
+                STATE.mode = STATE.mode === 'TREE' ? 'SCATTER' : 'TREE';
+                calculateTargetPositions();
+            }
+        });
+        
+        // 窗口大小调整
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        });
+        
+        // 初始化
+        function init() {
+            try {
+                // 创建粒子系统
+                createParticles();
+                
+                // 计算初始目标位置
+                calculateTargetPositions();
+                
+                // 启动动画
+                animate();
+                
+                // 隐藏加载器
+                setTimeout(() => {
+                    document.getElementById('loader').classList.add('hidden');
+                }, 1000);
+            } catch (error) {
+                console.error('初始化错误:', error);
+                setTimeout(() => {
+                    document.getElementById('loader').classList.add('hidden');
+                }, 1000);
+            }
+        }
+        
+        init();
+    </script>
+</body>
+</html>
